@@ -1,0 +1,277 @@
+
+
+[env:uno]
+platform = atmelavr
+board = uno
+framework = arduino
+monitor_speed = 9600
+
+
+
+
+
+#include <Arduino.h>
+
+#include <SoftwareSerial.h>
+
+ 
+
+#define SENSOR1 A0
+
+#define SENSOR2 A1
+
+#define SENSOR3 A2
+
+#define SENSOR4 A3
+
+ 
+
+#define TRIG 6
+
+#define ECHO 7
+
+ 
+
+#define RELAY1 8
+
+#define RELAY2 9
+
+#define RELAY3 10
+
+#define RELAY4 11
+
+#define RELAY5 12
+
+ 
+
+SoftwareSerial espSerial(2, 3);
+
+ 
+
+int dryValues[4] = {700, 700, 700, 700};
+
+int wetValues[4] = {300, 300, 300, 300};
+
+ 
+
+ 
+
+bool manualState[5] = {false, false, false, false, false};
+
+ 
+
+unsigned long lastSend = 0;
+
+const unsigned long sendInterval = 4000;
+
+ 
+
+int minLevel = 6;    
+
+int maxLevel = 37;    
+
+ 
+
+void setup() {
+
+  Serial.begin(9600);
+
+  espSerial.begin(9600);
+
+  espSerial.setTimeout(1000);
+
+ 
+
+  for (int i = 8; i <= 12; i++) {
+
+    pinMode(i, OUTPUT);
+
+    digitalWrite(i, HIGH);
+
+  }
+
+ 
+
+  pinMode(TRIG, OUTPUT);
+
+  pinMode(ECHO, INPUT);
+
+ 
+
+  Serial.println("Arduino ready...");
+
+}
+
+ 
+
+int getWaterLevel() {
+
+  digitalWrite(TRIG, LOW);
+
+  delayMicroseconds(2);
+
+  digitalWrite(TRIG, HIGH);
+
+  delayMicroseconds(10);
+
+  digitalWrite(TRIG, LOW);
+
+ 
+
+  long duration = pulseIn(ECHO, HIGH);
+
+  float distance = duration * 0.034 / 2;
+
+ 
+
+  int level = map(distance, minLevel, maxLevel, 100, 0);
+
+  return constrain(level, 0, 100);
+
+}
+
+ 
+
+void loop() {
+
+ 
+
+  int sensors[4];
+
+  for (int i = 0; i < 4; i++) {
+
+    int val = analogRead(A0 + i);
+
+    sensors[i] = map(val, dryValues[i], wetValues[i], 0, 100);
+
+    sensors[i] = constrain(sensors[i], 0, 100);
+
+  }
+
+ 
+
+  int waterLevel = getWaterLevel();
+
+ 
+
+ 
+
+  for (int i = 0; i < 4; i++) {
+
+    if (manualState[i]) {
+
+      digitalWrite(RELAY1 + i, LOW);   // manual ON
+
+    } else {
+
+      if (sensors[i] >= 100)
+
+        digitalWrite(RELAY1 + i, HIGH);  // OFF
+
+      else if (sensors[i] <= 15)
+
+        digitalWrite(RELAY1 + i, LOW);   // ON
+
+      else
+
+        digitalWrite(RELAY1 + i, LOW);   // stay ON until 100%
+
+    }
+
+  }
+
+ 
+
+ 
+
+  if (manualState[4]) {
+
+    digitalWrite(RELAY5, LOW);  // manual ON
+
+  } else {
+
+    if (waterLevel >= 100)
+
+      digitalWrite(RELAY5, HIGH);  // pump OFF
+
+    else if (waterLevel <= 20)
+
+      digitalWrite(RELAY5, LOW);   // pump ON
+
+    else
+
+      digitalWrite(RELAY5, LOW);   // stay ON until 100%
+
+  }
+
+ 
+
+  unsigned long now = millis();
+
+  if (now - lastSend >= sendInterval) {
+
+    lastSend = now;
+
+ 
+
+    int r1 = (digitalRead(RELAY1) == LOW) ? 1 : 0;
+
+    int r2 = (digitalRead(RELAY2) == LOW) ? 1 : 0;
+
+    int r3 = (digitalRead(RELAY3) == LOW) ? 1 : 0;
+
+    int r4 = (digitalRead(RELAY4) == LOW) ? 1 : 0;
+
+    int r5 = (digitalRead(RELAY5) == LOW) ? 1 : 0;
+
+ 
+
+    String data =
+
+      String(sensors[0]) + "," + String(sensors[1]) + "," +
+
+      String(sensors[2]) + "," + String(sensors[3]) + "," + String(waterLevel) + "," +
+
+      String(r1) + "," + String(r2) + "," + String(r3) + "," + String(r4) + "," + String(r5);
+
+ 
+
+    espSerial.println(data);
+
+    Serial.println("TX: " + data);
+
+  }
+
+ 
+
+  if (espSerial.available()) {
+
+    String cmd = espSerial.readStringUntil('\n');
+
+    cmd.trim();
+
+    Serial.println("CMD: " + cmd);
+
+ 
+
+    if (cmd.startsWith("PUMP")) {
+
+      int pump = cmd.substring(4, 5).toInt();
+
+      int state = cmd.substring(6).toInt();
+
+ 
+
+      if (pump >= 1 && pump <= 5)
+
+        manualState[pump - 1] = (state == 1);
+
+    }
+
+  }
+
+ 
+
+  delay(1000);
+
+}

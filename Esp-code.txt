@@ -1,0 +1,230 @@
+[env:nodemcuv2]
+platform = espressif8266
+board = nodemcuv2
+monitor_port = COM5
+monitor_speed = 9600
+framework = arduino
+lib_deps = blynkkk/Blynk
+
+
+
+
+#define BLYNK_TEMPLATE_ID "TMPL6Jl4yonJN"
+#define BLYNK_TEMPLATE_NAME "Water Irrigation System"
+#define BLYNK_AUTH_TOKEN "vEUlbzlyFhX9o4bM76bTz5wwVgsM-s-j"
+
+#include <ESP8266WiFi.h>
+#include <BlynkSimpleEsp8266.h>
+#include <ESP8266HTTPClient.h>
+
+char ssid[] = "BERMON";
+char pass[] = "12345678";
+
+BlynkTimer timer;
+
+
+int s1 = 0, s2 = 0, s3 = 0, s4 = 0, water = 0;
+int r1 = 0, r2 = 0, r3 = 0, r4 = 0, r5 = 0;
+bool newData = false;
+
+
+String pump1_status = "OFF";
+String pump2_status = "OFF";
+String pump3_status = "OFF";
+String pump4_status = "OFF";
+String pump5_status = "OFF";
+
+
+
+struct DataPacket {
+  int s1, s2, s3, s4, water;
+  String p1, p2, p3, p4, p5;
+};
+
+DataPacket buffer[50];  
+int bufferCount = 0;
+
+
+
+
+
+void updateGaugeColor(int value, int vpin) {
+  String color;
+  if (value >= 90)        color = "#00FF00";
+  else if (value >= 83)   color = "#ADFF2F";
+  else if (value >= 63)   color = "#FFD700";
+  else if (value >= 46)   color = "#FFA500";
+  else if (value >= 30)   color = "#FF4500";
+  else                    color = "#FF0000";
+  Blynk.setProperty(vpin, "color", color);
+}
+
+
+
+
+void sendToDatabase() {
+
+  
+  DataPacket packet;
+  packet.s1 = s1;
+  packet.s2 = s2;
+  packet.s3 = s3;
+  packet.s4 = s4;
+  packet.water = water;
+
+  packet.p1 = pump1_status;
+  packet.p2 = pump2_status;
+  packet.p3 = pump3_status;
+  packet.p4 = pump4_status;
+  packet.p5 = pump5_status;
+
+  
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("No internet — data stored locally.");
+    
+    if (bufferCount < 50) {
+      buffer[bufferCount++] = packet;
+      Serial.printf("Buffered entries: %d\n", bufferCount);
+    }
+    return;
+  }
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+
+
+  
+  while (bufferCount > 0) {
+    http.begin(client, "https://waterirrigationsystem123.pythonanywhere.com/upload");
+    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+
+    DataPacket old = buffer[0];
+    String postData =
+      "sensor1=" + String(old.s1) +
+      "&sensor2=" + String(old.s2) +
+      "&sensor3=" + String(old.s3) +
+      "&sensor4=" + String(old.s4) +
+      "&water_level=" + String(old.water) +
+      "&pump1_status=" + old.p1 +
+      "&pump2_status=" + old.p2 +
+      "&pump3_status=" + old.p3 +
+      "&pump4_status=" + old.p4 +
+      "&pump5_status=" + old.p5;
+
+    int code = http.POST(postData);
+
+    if (code > 0) {
+      Serial.println("Buffered data uploaded!");
+
+      
+      for (int i = 1; i < bufferCount; i++) buffer[i-1] = buffer[i];
+      bufferCount--;
+    } 
+    else {
+      Serial.println("Failed sending buffered data. Stopping.");
+      break;
+    }
+
+    http.end();
+  }
+
+
+  
+  http.begin(client, "https://waterirrigationsystem123.pythonanywhere.com/upload");
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+
+  String postData =
+    "sensor1=" + String(packet.s1) +
+    "&sensor2=" + String(packet.s2) +
+    "&sensor3=" + String(packet.s3) +
+    "&sensor4=" + String(packet.s4) +
+    "&water_level=" + String(packet.water) +
+    "&pump1_status=" + packet.p1 +
+    "&pump2_status=" + packet.p2 +
+    "&pump3_status=" + packet.p3 +
+    "&pump4_status=" + packet.p4 +
+    "&pump5_status=" + packet.p5;
+
+  int httpCode = http.POST(postData);
+
+  if (httpCode > 0) Serial.println("Latest data uploaded!");
+  else Serial.println("Latest upload failed.");
+
+  http.end();
+}
+
+
+
+
+
+void sendToBlynk() {
+  if (!newData) return;
+
+  Blynk.virtualWrite(V1, s1); updateGaugeColor(s1, V1);
+  Blynk.virtualWrite(V2, s2); updateGaugeColor(s2, V2);
+  Blynk.virtualWrite(V3, s3); updateGaugeColor(s3, V3);
+  Blynk.virtualWrite(V4, s4); updateGaugeColor(s4, V4);
+  Blynk.virtualWrite(V5, water); updateGaugeColor(water, V5);
+
+  Blynk.virtualWrite(V11, r1);
+  Blynk.virtualWrite(V12, r2);
+  Blynk.virtualWrite(V13, r3);
+  Blynk.virtualWrite(V14, r4);
+  Blynk.virtualWrite(V15, r5);
+
+  Serial.printf("Sent update: S1=%d S2=%d S3=%d S4=%d Water=%d | R1=%d R2=%d R3=%d R4=%d R5=%d\n",
+                s1, s2, s3, s4, water, r1, r2, r3, r4, r5);
+
+  newData = false;
+}
+
+
+
+
+BLYNK_WRITE(V6) { Serial.println("PUMP1," + String(param.asInt())); }
+BLYNK_WRITE(V7) { Serial.println("PUMP2," + String(param.asInt())); }
+BLYNK_WRITE(V8) { Serial.println("PUMP3," + String(param.asInt())); }
+BLYNK_WRITE(V9) { Serial.println("PUMP4," + String(param.asInt())); }
+BLYNK_WRITE(V10){ Serial.println("PUMP5," + String(param.asInt())); }
+
+
+
+
+void setup() {
+  Serial.begin(9600);
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  timer.setInterval(2000L, sendToBlynk);
+  timer.setInterval(10000L, sendToDatabase);
+
+  Serial.println("ESP8266 ready...");
+}
+
+
+
+
+void loop() {
+  Blynk.run();
+  timer.run();
+
+  
+  if (Serial.available()) {
+
+    String data = Serial.readStringUntil('\n');
+    data.trim();
+
+    if (sscanf(data.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+               &s1, &s2, &s3, &s4, &water,
+               &r1, &r2, &r3, &r4, &r5) == 10) {
+
+      pump1_status = (r1 == 1) ? "ON" : "OFF";
+      pump2_status = (r2 == 1) ? "ON" : "OFF";
+      pump3_status = (r3 == 1) ? "ON" : "OFF";
+      pump4_status = (r4 == 1) ? "ON" : "OFF";
+      pump5_status = (r5 == 1) ? "ON" : "OFF";
+
+      newData = true;
+    }
+  }
+}

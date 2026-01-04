@@ -1,0 +1,481 @@
+import sys
+import os
+
+path ='/home/WaterIrrigationSystem123/mysite'
+if path not in sys.path:
+   sys.path.append(path)
+
+from app import app as application
+
+
+
+
+import pymysql
+from flask import Flask, request, redirect, session, render_template_string
+from datetime import datetime, timedelta
+
+app = Flask(__name__)
+app.secret_key = "123456"
+
+ADMIN_USERNAME = "admin"
+ADMIN_PASSWORD = "12345"
+
+
+def get_db_connection():
+    return pymysql.connect(
+        host='WaterIrrigationSystem123.mysql.pythonanywhere-services.com',
+        user='WaterIrrigationS',
+        password='DATABASE0987',
+        database='WaterIrrigationS$default',
+        cursorclass=pymysql.cursors.Cursor
+    )
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        user = request.form['username']
+        pwd = request.form['password']
+
+        if user == ADMIN_USERNAME and pwd == ADMIN_PASSWORD:
+            session['user'] = user
+            return redirect('/dashboard')
+        else:
+            return "<h3>Invalid Credentials</h3><a href='/login'>Try Again</a>"
+
+    return render_template_string("""
+    <html>
+    <head>
+        <title>Login</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <style>
+            body {
+            font-family: Poppins, sans-serif;
+            background: #f3f3f3; display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin:0;
+            padding:10px;
+            }
+            .box {
+            background:white;
+            padding:25px;
+            border-radius:12px;
+            box-shadow:0px 0px 10px #ccc;
+            width:100%;
+            max-width:360px;
+            }
+            input, button {
+            width:100%; padding:12px;
+            margin:10px 0;
+            border-radius:8px;
+            border:1px solid #ccc;
+            }
+            button {
+            background:#00aa55;
+            color:white;
+            font-weight:bold;
+            border:none;
+            }
+            button:hover {
+            background:#00cc77;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="box">
+            <h2 style="text-align:center;color:#008844;"> Login</h2>
+            <form method="POST">
+                <input type="text" name="username" placeholder="Username" required>
+                <input type="password" name="password" placeholder="Password" required>
+                <button type="submit">Login</button>
+            </form>
+        </div>
+    </body>
+    </html>
+    """)
+
+
+@app.route('/logout')
+def logout():
+    session.pop('user', None)
+    return redirect('/login')
+
+
+def login_required(func):
+    def wrapper(*args, **kwargs):
+        if 'user' not in session:
+            return redirect('/login')
+        return func(*args, **kwargs)
+    wrapper.__name__ = func.__name__
+    return wrapper
+
+
+@app.route('/')
+def home():
+    return redirect('/login')
+
+
+@app.route('/dashboard')
+@login_required
+def dashboard():
+    db = get_db_connection()
+    cursor = db.cursor()
+    cursor.execute("SELECT * FROM irrigation_data ORDER BY timestamp ASC;")
+    rows = cursor.fetchall()
+    db.close()
+
+    # Newest first
+    rows = rows[::-1]
+
+    html = """
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta http-equiv="refresh" content="5">
+        <title>Water Irrigation System</title>
+        <style>
+            body {
+            font-family:'Poppins',sans-serif;
+            background-color:#fafafa;
+            padding:20px;
+            margin:0;
+            }
+            .header {
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            flex-wrap:wrap;
+            margin-bottom:20px;
+            }
+            .btn {
+            background:#00aa55;
+            color:white;
+            padding:10px 16px;
+            border-radius:6px;
+            text-decoration:none;
+            font-weight:bold;
+            margin-left:5px;
+            }
+            .btn:hover {
+            background:#00cc77;
+            }
+            .logout {
+            background:#cc0000 !important;
+            }
+            table {
+            width:100%; border-collapse:collapse;
+            background:white;
+            border-radius:8px;
+            overflow:hidden;
+            }
+            th, td {
+            padding:12px;
+            border:1px solid #ddd;
+            text-align:center;
+            }
+            th { background:#00aa55;
+            color:white;
+            }
+            @media (max-width:600px){
+                table, thead, tbody, th, td, tr{
+                display:block;
+                }
+                tr {
+                margin-bottom:15px;
+                }
+                td {
+                padding-left:50%; text-align:right; position:relative;
+                }
+                td::before {
+                content: attr(data-label);
+                position:absolute;
+                left:10px;
+                font-weight:bold;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <div class="header">
+            <h2>Water Irrigation Dashboard</h2>
+            <div>
+                <a href="/weekly_report" class="btn">Weekly Report</a>
+                <a href="/logout" class="btn logout">Logout</a>
+            </div>
+        </div>
+        <table>
+            <tr>
+                <th>Sensor</th><th>Reading (%)</th><th>Pump</th><th>Status</th><th>Timestamp</th>
+            </tr>
+    """
+
+    sensors = ["Sensor 1","Sensor 2","Sensor 3","Sensor 4","Water Level"]
+    pumps   = ["Pump 1","Pump 2","Pump 3","Pump 4","Pump 5"]
+    prev_row = None
+
+    for row in rows:
+        timestamp_utc = row[11]
+        ph_time = timestamp_utc + timedelta(hours=8)
+        formatted_time = ph_time.strftime("%Y-%m-%d %I:%M %p")
+
+        sensor_values = [row[1],row[2],row[3],row[4],row[5]]
+        pump_values   = [row[6],row[7],row[8],row[9],row[10]]
+
+        if prev_row:
+            prev_pumps = [prev_row[6],prev_row[7],prev_row[8],prev_row[9],prev_row[10]]
+            for i in range(5):
+                if pump_values[i] != prev_pumps[i]:
+                    html += f"""
+                    <tr>
+                        <td data-label="Sensor">{sensors[i]}</td>
+                        <td data-label="Reading (%)">{sensor_values[i]}</td>
+                        <td data-label="Pump">{pumps[i]}</td>
+                        <td data-label="Status">{pump_values[i]}</td>
+                        <td data-label="Timestamp">{formatted_time}</td>
+                    </tr>
+                    """
+        prev_row = row
+
+    html += "</table></body></html>"
+    return html
+
+
+
+@app.route('/weekly_report')
+@login_required
+def weekly_report():
+    week = request.args.get("week", "this")
+    today = datetime.utcnow() + timedelta(hours=8)
+
+   
+    db = get_db_connection()
+    cursor = db.cursor()
+    cursor.execute("SELECT MIN(timestamp) FROM irrigation_data;")
+    first_row = cursor.fetchone()
+    db.close()
+
+    if first_row and first_row[0]:
+        first_date = first_row[0] + timedelta(hours=8)
+    else:
+        first_date = today
+
+    first_monday = first_date - timedelta(days=first_date.weekday())
+
+    
+    weeks_list = []
+    current = first_monday
+    i = 1
+    while current < today:
+        end = current + timedelta(days=6)
+        label = f"Week {i} ({current.strftime('%b %d')}–{end.strftime('%b %d')})"
+        url = f"/weekly_report?week={i}"
+        weeks_list.append((i, label, url))
+        current += timedelta(days=7)
+        i += 1
+
+    
+    if week == "this":
+        start_of_week = (today - timedelta(days=today.weekday())).replace(hour=0, minute=0, second=0)
+    elif week == "last":
+        start_of_week = (today - timedelta(days=today.weekday() + 7)).replace(hour=0, minute=0, second=0)
+    else:
+        try:
+            week_number = int(week)
+            start_of_week = first_monday + timedelta(weeks=(week_number - 1))
+        except:
+            start_of_week = (today - timedelta(days=today.weekday())).replace(hour=0, minute=0, second=0)
+
+    end_of_week = start_of_week + timedelta(days=7)
+
+    
+    db = get_db_connection()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT * FROM irrigation_data
+        WHERE timestamp >= %s AND timestamp < %s
+        ORDER BY timestamp ASC;
+    """, (start_of_week - timedelta(hours=8), end_of_week - timedelta(hours=8)))
+    rows = cursor.fetchall()
+    db.close()
+
+    
+    html = """
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Weekly Pump Report</title>
+        <style>
+            body {
+            font-family:Poppins,sans-serif;
+            background:#fafafa; padding:20px;
+            margin:0;
+            }
+            .btn {
+            background:#00aa55;
+            color:white;
+            padding:8px 14px;
+            text-decoration:none;
+            border-radius:6px;
+            font-weight:bold;
+            }
+            .btn:hover{
+            background:#00cc77;
+            }
+            .back{
+            background:gray;
+            }
+            .logout{
+            background:#cc0000;
+            }
+            select {
+            padding:8px; border-radius:6px;
+            }
+            .top-bar { display:flex;
+            justify-content:flex-end;
+            align-items:center;
+            gap:10px; margin-bottom:15px;
+            flex-wrap:wrap;
+            }
+            table{
+            width:100%;
+            border-collapse:collapse;
+            background:white;
+            margin-top:20px;
+            }
+            th,td{border:1px solid #ccc;
+            padding:10px;
+            text-align:center;
+            }
+            th{
+            background:#00aa55;
+            color:white;
+            }
+            @media(max-width:600px){
+                table,tbody,thead,tr,td,th{
+                display:block;
+                }
+                tr{
+                margin-bottom:15px;
+                }
+                td{
+                padding-left:50%;
+                text-align:right;
+                position:relative;
+                }
+                td::before{
+                content:attr(data-label);
+                position:absolute;
+                left:10px;
+                font-weight:bold;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <h2>Weekly Pump Report</h2>
+        <div class="top-bar">
+            <a href="/weekly_report?week=this" class="btn">This Week</a>
+            <a href="/weekly_report?week=last" class="btn">Previous Week</a>
+            <a href="/dashboard" class="btn back">Back</a>
+            <a href="/logout" class="btn logout">Logout</a>
+        </div>
+    """
+
+    
+    if week == "last" or week.isdigit():
+        html += '<div class="top-bar"><label for="weekSelector">Select Week:</label>'
+        html += '<select id="weekSelector" onchange="location=this.value;">'
+        for num, label, url in weeks_list:
+            html += f'<option value="{url}" {"selected" if str(week)==str(num) else ""}>{label}</option>'
+        html += '</select></div>'
+
+    
+    sensors = ["Sensor 1","Sensor 2","Sensor 3","Sensor 4","Water Level"]
+    prev_row = None
+    events = []
+
+    for row in rows:
+        timestamp = row[11] + timedelta(hours=8)
+        formatted_time = timestamp.strftime("%Y-%m-%d %I:%M %p")
+        sensor_values = [row[1],row[2],row[3],row[4],row[5]]
+        pump_values   = [row[6],row[7],row[8],row[9],row[10]]
+
+        if prev_row:
+            prev_pumps = [prev_row[6],prev_row[7],prev_row[8],prev_row[9],prev_row[10]]
+            for i in range(5):
+                if pump_values[i] != prev_pumps[i]:
+                    events.append((sensors[i], sensor_values[i], f"Pump {i+1}", pump_values[i], formatted_time))
+        prev_row = row
+
+    grouped = {}
+    for e in events:
+        grouped.setdefault(e[0], []).append(e)
+
+    for sensor in sensors:
+        if sensor in grouped:
+            html += f"<h3>{sensor}</h3>"
+            html += "<table><tr><th>Sensor</th><th>Reading</th><th>Pump</th><th>Status</th><th>Timestamp</th></tr>"
+            for e in grouped[sensor]:
+                html += f"<tr><td data-label='Sensor'>{e[0]}</td><td data-label='Reading'>{e[1]}</td><td data-label='Pump'>{e[2]}</td><td data-label='Status'>{e[3]}</td><td data-label='Timestamp'>{e[4]}</td></tr>"
+            html += "</table><br>"
+
+    html += "</body></html>"
+    return html
+
+
+
+
+
+
+@app.route('/upload', methods=['POST'])
+def upload():
+    db = get_db_connection()
+    cursor = db.cursor()
+    data = request.get_json() if request.is_json else request.form
+
+    cursor.execute("""
+        SELECT sensor1, sensor2, sensor3, sensor4, water_level,
+               pump1_status, pump2_status, pump3_status, pump4_status, pump5_status
+        FROM irrigation_data ORDER BY id DESC LIMIT 1;
+    """)
+    last_row = cursor.fetchone()
+
+    new_data = (
+        data.get('sensor1'), data.get('sensor2'), data.get('sensor3'), data.get('sensor4'), data.get('water_level'),
+        data.get('pump1_status'), data.get('pump2_status'), data.get('pump3_status'), data.get('pump4_status'), data.get('pump5_status')
+    )
+
+    if not last_row:
+        cursor.execute("""
+            INSERT INTO irrigation_data
+            (sensor1,sensor2,sensor3,sensor4,water_level,
+             pump1_status,pump2_status,pump3_status,pump4_status,pump5_status)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        """, new_data)
+        db.commit()
+        db.close()
+        return "Initial data inserted (first row)."
+
+    changed = any(str(new_data[i]) != str(last_row[i]) for i in range(10))
+    if changed:
+        cursor.execute("""
+            INSERT INTO irrigation_data
+            (sensor1,sensor2,sensor3,sensor4,water_level,
+             pump1_status,pump2_status,pump3_status,pump4_status,pump5_status)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        """, new_data)
+        db.commit()
+        message = "Data changed — new record inserted."
+    else:
+        message = "No changes detected — skipped insert."
+
+    db.close()
+    return message
+
+
+if __name__ == '__main__':
+    app.run(debug=True)
